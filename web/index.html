@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Farm Irrigation Status</title>
+<style>
+body{margin:0;padding:16px;font-family:Arial,sans-serif;background:#EAF5FD;color:#10283A}
+main{max-width:480px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px}
+.sub{font-size:13px;color:#4A6172;margin:0 0 16px}
+.box{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px}
+.box h2{font-size:15px;margin:0 0 10px}
+label{display:block;font-size:15px;margin:8px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.zone{border-radius:8px;padding:12px;color:#fff;min-height:70px}
+.zone b{font-size:18px;display:block}
+.zone span{font-size:13px}
+.water{background:#2F86C8}.wait{background:#7E8C99}.bad{background:#C9472E}.ok{background:#5E9E5D}
+.msg{font-size:17px;font-weight:bold;margin:0 0 6px}
+.alert{background:#FBE3DD;color:#8E2A15;border-radius:8px;padding:10px;font-size:14px;font-weight:bold;margin-top:10px}
+small{color:#4A6172}
+</style>
+</head>
+<body>
+<main>
+<h1>Farm Irrigation Status</h1>
+<p class="sub">What the farmer sees on the phone each watering cycle.</p>
+
+<div class="box">
+<h2>Change the conditions</h2>
+<label><input type="checkbox" id="rain"> Rain is forecast today</label>
+<label>Water in the tank is enough for
+<select id="k"><option>0</option><option>1</option><option selected>2</option><option>3</option><option>4</option></select> zone(s)</label>
+<label><input type="checkbox" id="z3" checked> Z3 sensor is unplugged</label>
+</div>
+
+<div class="box">
+<p class="msg" id="msg"></p>
+<small id="why"></small>
+<div id="alert"></div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<p class="sub" style="margin-top:14px">Soil moisture: Z1 22% · Z2 30% · Z3 <span id="z3v"></span> · Z4 18%. Below 35% counts as dry.<br>Que, Sean Edison E. · BCS21 · Igor’s Team</p>
+</main>
+<script>
+// Same logic as drip_prototype.py (paper appendix)
+const DRY_LEVEL = 35;
+const ZONES = ["Z1", "Z2", "Z3", "Z4"];
+
+function findFaulty(readings) {            // linear scan, one check per zone
+  const bad = new Set();
+  for (const z of ZONES) if (readings[z] < 0 || readings[z] > 100) bad.add(z);
+  return bad;
+}
+
+function insertionSort(zones, readings) {  // driest first
+  const arr = [...zones]; const trace = []; let comparisons = 0, shifts = 0;
+  for (let i = 1; i < arr.length; i++) {
+    const key = arr[i]; let j = i - 1;
+    while (j >= 0) {
+      comparisons++;
+      if (readings[arr[j]] > readings[key]) { arr[j + 1] = arr[j]; shifts++; j--; }
+      else break;
+    }
+    arr[j + 1] = key; trace.push([...arr]);
+  }
+  return { order: arr, comparisons, shifts, trace };
+}
+
+function runCycle(readings, wateredRecently, rainForecast, tankCapacity) {
+  const U = new Set(ZONES);
+  const F = findFaulty(readings);
+  const D = new Set(ZONES.filter(z => readings[z] < DRY_LEVEL));
+  const W = new Set(wateredRecently);
+  const T = new Set([...D].filter(z => !F.has(z) && !W.has(z)));
+  const p = T.size > 0, q = !!rainForecast, r = tankCapacity > 0;
+  const irrigate = p && !q && r;
+  let sort = null, served = [], waiting = [];
+  if (irrigate) {
+    sort = insertionSort([...T].sort(), readings);
+    served = sort.order.slice(0, tankCapacity);
+    waiting = sort.order.slice(tankCapacity);
+  }
+  return { U, D, F, W, T, p, q, r, irrigate, sort, served, waiting };
+}
+
+
+
+function update(){
+  const rain = document.getElementById("rain").checked;
+  const k = +document.getElementById("k").value;
+  const unplugged = document.getElementById("z3").checked;
+  const rd = {Z1:22, Z2:30, Z3: unplugged ? -1 : 33, Z4:18};
+  document.getElementById("z3v").textContent = unplugged ? "no signal" : "33%";
+  const o = runCycle(rd, [], rain, k);
+
+  let msg, why;
+  if (o.irrigate) { msg = "Watering now: " + o.served.join(", "); why = o.waiting.length ? "Not enough water for every dry zone, so the driest go first." : "Every dry zone is being watered."; }
+  else if (!o.p) { msg = "No watering needed"; why = "All zones are moist enough."; }
+  else if (o.q) { msg = "No watering today"; why = "Rain is coming, so the tank water is saved."; }
+  else { msg = "Cannot water"; why = "The tank is empty. Refill it to water the dry zones."; }
+  document.getElementById("msg").textContent = msg;
+  document.getElementById("why").textContent = why;
+  document.getElementById("alert").innerHTML = o.F.size ? '<div class="alert">Check the sensor in ' + [...o.F].join(", ") + ': it is not sending a real reading.</div>' : "";
+
+  document.getElementById("grid").innerHTML = ZONES.map(z => {
+    let c, t;
+    if (o.F.has(z)) { c = "bad"; t = "Check sensor"; }
+    else if (o.served.includes(z)) { c = "water"; t = "Watering"; }
+    else if (o.waiting.includes(z)) { c = "wait"; t = "Next cycle"; }
+    else if (o.D.has(z)) { c = "wait"; t = "Dry, on hold"; }
+    else { c = "ok"; t = "Moist enough"; }
+    return '<div class="zone ' + c + '"><b>' + z + '</b><span>' + t + '</span></div>';
+  }).join("");
+}
+["rain","k","z3"].forEach(id => document.getElementById(id).addEventListener("change", update));
+update();
+</script>
+</body>
+</html>
